@@ -1,0 +1,26 @@
+---
+description: Architecture constraints for the personal Spanish tutor Android app
+alwaysApply: true
+---
+
+# Spanish Tutor — project constraints
+
+Personal Expo Android app for Samsung Galaxy S21 FE. Sideload only; no Play Store.
+
+## Stack
+- Expo (React Native) + TypeScript + development builds (not Expo Go once native LLM is added)
+- Local LLM via `react-native-executorch`, ~1B quantized model (prefer Llama 3.2 1B SpinQuant)
+- Persistence: `expo-sqlite` (`messages`, `vocab`)
+- Speech: Android STT/TTS with while-in-use mic only; no background listening
+- Prefer on-device STT when available; default STT may send audio to Google servers
+
+## Product
+- Freeform conversation tutor (not flashcards/drills)
+- Editable word bank; inject a small random sample into the system prompt each turn
+- History purge by character volume (`HISTORY_CHAR_BUDGET`) to keep LLM context/RAM small
+
+## Do not
+- Add cloud chat APIs for the tutor
+- Add flashcard/SRS/drill features unless explicitly requested
+- Request background microphone / foreground mic service
+- Bloat context with large histories or full word-bank dumps
