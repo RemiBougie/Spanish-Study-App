@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  ActivityIndicator,
   FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -19,6 +24,8 @@ import {
   updateVocab,
 } from '../db/vocab';
 import type { VocabEntry } from '../db/types';
+import { useTutorLlm } from '../llm/TutorLlmContext';
+import { translateSpanishWithLlm } from '../services/translateSpanish';
 import { colors } from '../theme/colors';
 
 type Draft = {
@@ -37,9 +44,12 @@ const emptyDraft = (): Draft => ({
 export function WordBankScreen() {
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
+  const llm = useTutorLlm();
   const [entries, setEntries] = useState<VocabEntry[]>([]);
   const [draft, setDraft] = useState<Draft>(emptyDraft());
   const [editorOpen, setEditorOpen] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [translating, setTranslating] = useState(false);
 
   const refresh = useCallback(async () => {
     setEntries(await listVocab(db));
@@ -48,6 +58,34 @@ export function WordBankScreen() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!editorOpen) {
+      setKeyboardHeight(0);
+      return;
+    }
+
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const onShow = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+    const onHide = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      onShow.remove();
+      onHide.remove();
+    };
+  }, [editorOpen]);
+
+  const closeEditor = () => {
+    Keyboard.dismiss();
+    setEditorOpen(false);
+    setDraft(emptyDraft());
+  };
 
   const openCreate = () => {
     setDraft(emptyDraft());
@@ -76,9 +114,32 @@ export function WordBankScreen() {
       await insertVocab(db, draft.spanish, draft.meaning, draft.notes);
     }
 
-    setEditorOpen(false);
-    setDraft(emptyDraft());
+    closeEditor();
     await refresh();
+  };
+
+  const onTranslate = async () => {
+    if (!draft.spanish.trim()) {
+      Alert.alert('Spanish needed', 'Type a Spanish word or phrase first.');
+      return;
+    }
+    if (!llm.isReady) {
+      Alert.alert('Model not ready', 'Wait for the on-device model to finish loading.');
+      return;
+    }
+    if (translating || llm.isGenerating) return;
+
+    setTranslating(true);
+    Keyboard.dismiss();
+    try {
+      const meaning = await translateSpanishWithLlm(llm.generate, draft.spanish);
+      setDraft((current) => ({ ...current, meaning }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Translation failed';
+      Alert.alert('Translation failed', message);
+    } finally {
+      setTranslating(false);
+    }
   };
 
   const onDelete = (entry: VocabEntry) => {
@@ -113,6 +174,7 @@ export function WordBankScreen() {
         data={entries}
         keyExtractor={(item) => String(item.id)}
         contentContainerStyle={styles.list}
+        keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           <Text style={styles.empty}>No words yet. Add Spanish terms you want to practice.</Text>
         }
@@ -130,49 +192,102 @@ export function WordBankScreen() {
         )}
       />
 
-      <Modal visible={editorOpen} animationType="slide" transparent>
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-            <Text style={styles.modalTitle}>{draft.id != null ? 'Edit word' : 'Add word'}</Text>
-            <TextInput
-              style={styles.input}
-              value={draft.spanish}
-              onChangeText={(spanish) => setDraft((current) => ({ ...current, spanish }))}
-              placeholder="Spanish"
-              placeholderTextColor={colors.muted}
-              autoCapitalize="none"
-            />
-            <TextInput
-              style={styles.input}
-              value={draft.meaning}
-              onChangeText={(meaning) => setDraft((current) => ({ ...current, meaning }))}
-              placeholder="Meaning / English"
-              placeholderTextColor={colors.muted}
-            />
-            <TextInput
-              style={[styles.input, styles.notesInput]}
-              value={draft.notes}
-              onChangeText={(notes) => setDraft((current) => ({ ...current, notes }))}
-              placeholder="Notes (optional)"
-              placeholderTextColor={colors.muted}
-              multiline
-            />
-            <View style={styles.modalActions}>
-              <Pressable
-                style={styles.secondaryButton}
-                onPress={() => {
-                  setEditorOpen(false);
-                  setDraft(emptyDraft());
-                }}
+      <Modal visible={editorOpen} animationType="slide" transparent onRequestClose={closeEditor}>
+        <KeyboardAvoidingView
+          style={styles.modalRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalBackdrop}>
+            <Pressable style={StyleSheet.absoluteFillObject} onPress={closeEditor} />
+            <View
+              style={[
+                styles.modalSheet,
+                {
+                  marginBottom: keyboardHeight,
+                  paddingBottom: Math.max(insets.bottom, 16),
+                },
+              ]}
+            >
+              <Text style={styles.modalTitle}>
+                {draft.id != null ? 'Edit word' : 'Add word'}
+              </Text>
+              <Text style={styles.hint}>
+                Type Spanish, tap Translate, check the meaning, then Save.
+              </Text>
+
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                bounces={false}
+                style={styles.modalScroll}
               >
-                <Text style={styles.secondaryButtonText}>Cancel</Text>
+                <TextInput
+                  style={styles.input}
+                  value={draft.spanish}
+                  onChangeText={(spanish) => setDraft((current) => ({ ...current, spanish }))}
+                  placeholder="Spanish word or phrase"
+                  placeholderTextColor={colors.muted}
+                  autoCapitalize="none"
+                  editable={!translating}
+                />
+                <TextInput
+                  style={styles.input}
+                  value={draft.meaning}
+                  onChangeText={(meaning) => setDraft((current) => ({ ...current, meaning }))}
+                  placeholder="Meaning / English (or tap Translate)"
+                  placeholderTextColor={colors.muted}
+                  editable={!translating}
+                />
+                <TextInput
+                  style={[styles.input, styles.notesInput]}
+                  value={draft.notes}
+                  onChangeText={(notes) => setDraft((current) => ({ ...current, notes }))}
+                  placeholder="Notes (optional)"
+                  placeholderTextColor={colors.muted}
+                  multiline
+                  editable={!translating}
+                />
+              </ScrollView>
+
+              <Pressable
+                style={[
+                  styles.translateButton,
+                  (!draft.spanish.trim() || !llm.isReady || translating || llm.isGenerating) &&
+                    styles.translateButtonDisabled,
+                ]}
+                onPress={() => void onTranslate()}
+                disabled={
+                  !draft.spanish.trim() || !llm.isReady || translating || llm.isGenerating
+                }
+              >
+                {translating ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.translateButtonText}>
+                    {!llm.isReady
+                      ? 'Model loading…'
+                      : draft.spanish.trim()
+                        ? 'Translate with LLM'
+                        : 'Enter Spanish to translate'}
+                  </Text>
+                )}
               </Pressable>
-              <Pressable style={styles.addButton} onPress={() => void onSave()}>
-                <Text style={styles.addButtonText}>Save</Text>
-              </Pressable>
+
+              <View style={styles.modalActions}>
+                <Pressable style={styles.secondaryButton} onPress={closeEditor}>
+                  <Text style={styles.secondaryButtonText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.addButton, translating && styles.translateButtonDisabled]}
+                  onPress={() => void onSave()}
+                  disabled={translating}
+                >
+                  <Text style={styles.addButtonText}>Save</Text>
+                </Pressable>
+              </View>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -255,6 +370,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 13,
   },
+  modalRoot: {
+    flex: 1,
+  },
   modalBackdrop: {
     flex: 1,
     justifyContent: 'flex-end',
@@ -264,14 +382,24 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
-    padding: 20,
-    gap: 12,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    maxHeight: '92%',
+  },
+  modalScroll: {
+    flexGrow: 0,
   },
   modalTitle: {
     fontSize: 20,
     fontWeight: '700',
     color: colors.ink,
-    marginBottom: 4,
+    marginBottom: 8,
+  },
+  hint: {
+    fontSize: 13,
+    color: colors.muted,
+    lineHeight: 18,
+    marginBottom: 14,
   },
   input: {
     borderWidth: 1,
@@ -282,16 +410,35 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: colors.ink,
     backgroundColor: colors.background,
+    marginBottom: 12,
+  },
+  translateButton: {
+    alignSelf: 'stretch',
+    backgroundColor: colors.accent,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+    minHeight: 48,
+  },
+  translateButtonDisabled: {
+    opacity: 0.45,
+  },
+  translateButtonText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 15,
   },
   notesInput: {
-    minHeight: 88,
+    minHeight: 72,
     textAlignVertical: 'top',
   },
   modalActions: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: 10,
-    marginTop: 4,
+    marginBottom: 4,
   },
   secondaryButton: {
     paddingHorizontal: 14,

@@ -8,8 +8,10 @@ alwaysApply: true
 Personal Expo Android app for Samsung Galaxy S21 FE. Sideload only; no Play Store.
 
 ## Stack
-- Expo (React Native) + TypeScript + development builds (not Expo Go once native LLM is added)
-- Local LLM via `react-native-executorch`, ~1B quantized model (prefer Llama 3.2 1B SpinQuant)
+- Expo (React Native) + TypeScript + **development builds only** (Expo Go cannot load ExecuTorch)
+- Local LLM via `react-native-executorch` + `react-native-executorch-expo-resource-fetcher`
+- Default model: `LLAMA3_2_1B_SPINQUANT`
+- Install on device with `npx expo run:android` (USB); day-to-day: `npx expo start --dev-client`
 - Persistence: `expo-sqlite` (`messages`, `vocab`)
 - Speech: Android STT/TTS with while-in-use mic only; no background listening
 - Prefer on-device STT when available; default STT may send audio to Google servers
@@ -24,3 +26,9 @@ Personal Expo Android app for Samsung Galaxy S21 FE. Sideload only; no Play Stor
 - Add flashcard/SRS/drill features unless explicitly requested
 - Request background microphone / foreground mic service
 - Bloat context with large histories or full word-bank dumps
+
+## Mac / Android SDK (Remi's machine)
+- Android SDK path: `/Users/remi/Library/Android/sdk`
+- If `npx expo run:android` fails with **SDK location not found** / missing `ANDROID_HOME`: ensure `android/local.properties` contains `sdk.dir=/Users/remi/Library/Android/sdk` (gitignored; recreate after clean prebuild if needed)
+- Optional shell: `export ANDROID_HOME=$HOME/Library/Android/sdk` and add `$ANDROID_HOME/platform-tools` to `PATH`
+- Device `unauthorized`: accept USB debugging Allow prompt; use Developer options (not Accessibility debug)

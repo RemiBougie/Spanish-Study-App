@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SQLiteProvider } from 'expo-sqlite';
 
 import { migrateDatabase } from './src/db/migrate';
+import { TutorLlmProvider } from './src/llm/TutorLlmContext';
 import { ChatScreen } from './src/screens/ChatScreen';
 import { WordBankScreen } from './src/screens/WordBankScreen';
 import { colors } from './src/theme/colors';
@@ -37,31 +38,33 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SQLiteProvider databaseName="spanish_tutor.db" onInit={migrateDatabase}>
-        <NavigationContainer theme={navTheme} fallback={<LoadingFallback />}>
-          <StatusBar style="dark" />
-          <Tab.Navigator
-            screenOptions={{
-              headerShown: false,
-              tabBarActiveTintColor: colors.accent,
-              tabBarInactiveTintColor: colors.muted,
-              tabBarStyle: {
-                backgroundColor: colors.surface,
-                borderTopColor: colors.border,
-              },
-            }}
-          >
-            <Tab.Screen
-              name="Chat"
-              component={ChatScreen}
-              options={{ title: 'Chat', tabBarLabel: 'Chat' }}
-            />
-            <Tab.Screen
-              name="WordBank"
-              component={WordBankScreen}
-              options={{ title: 'Word bank', tabBarLabel: 'Words' }}
-            />
-          </Tab.Navigator>
-        </NavigationContainer>
+        <TutorLlmProvider>
+          <NavigationContainer theme={navTheme} fallback={<LoadingFallback />}>
+            <StatusBar style="dark" />
+            <Tab.Navigator
+              screenOptions={{
+                headerShown: false,
+                tabBarActiveTintColor: colors.accent,
+                tabBarInactiveTintColor: colors.muted,
+                tabBarStyle: {
+                  backgroundColor: colors.surface,
+                  borderTopColor: colors.border,
+                },
+              }}
+            >
+              <Tab.Screen
+                name="Chat"
+                component={ChatScreen}
+                options={{ title: 'Chat', tabBarLabel: 'Chat' }}
+              />
+              <Tab.Screen
+                name="WordBank"
+                component={WordBankScreen}
+                options={{ title: 'Word bank', tabBarLabel: 'Words' }}
+              />
+            </Tab.Navigator>
+          </NavigationContainer>
+        </TutorLlmProvider>
       </SQLiteProvider>
     </SafeAreaProvider>
   );

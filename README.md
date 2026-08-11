@@ -1,36 +1,54 @@
 # Spanish Tutor
 
-Personal Spanish conversation tutor for Android (Samsung Galaxy S21 FE). Expo + on-device SQLite. Local LLM comes next; chat currently uses a stub reply so you can exercise history purge and the word bank.
+Personal Spanish conversation tutor for Android (Samsung Galaxy S21 FE). Expo + on-device SQLite + local Llama 3.2 1B (SpinQuant) via ExecuTorch.
 
-## Prerequisites
+## Important: Expo Go will not work anymore
 
-- Node.js LTS
-- Android Studio (SDK + platform tools)
-- Phone on **Android 13+**
+The local LLM needs native code. After this change you must install a **development build** on the phone with USB — not Expo Go.
 
-### Enable USB debugging (Samsung One UI)
+## One-time Mac setup
 
-You were looking at **Accessibility** debug options. USB debugging lives under system Developer options:
+1. Install [Android Studio](https://developer.android.com/studio)
+2. Open it once and install the Android SDK + platform tools
+3. Ensure `adb` works: `adb version`
+
+## Enable USB debugging (Samsung)
+
+You want **Developer options**, not Accessibility debug settings:
 
 1. **Settings → About phone → Software information**
-2. Tap **Build number** seven times until it says developer mode is on
-3. Back to **Settings → Developer options** (sometimes under System)
-4. Turn on **USB debugging**
-5. Plug into your Mac and tap **Allow** on the phone
+2. Tap **Build number** seven times
+3. **Settings → Developer options → USB debugging** ON
+4. Plug into Mac and tap **Allow**
 
-## Run (UI / stub tutor)
+## Install the app + model on your phone
 
 ```bash
-npm start
+# From the project root, with the phone plugged in:
+npx expo run:android
 ```
 
-Then press `a` for Android emulator, or scan with Expo Go for JS-only testing of chat + word bank.
+What this does:
 
-Once the on-device LLM is wired in, you will need a **development build** (`npx expo run:android`) — Expo Go cannot load ExecuTorch.
+1. Generates the native Android project
+2. Builds a custom app with ExecuTorch
+3. Installs it on the connected S21 FE
+4. Starts Metro so JS still hot-reloads
 
-## What’s in this foundation
+On **first open**, the app downloads **Llama 3.2 1B SpinQuant** (~hundreds of MB) to phone storage. Stay on Wi‑Fi. Later launches use the cached model offline.
 
-- **Chat** tab: messages stored in SQLite; oldest rows purged when character volume exceeds the budget
-- **Words** tab: CRUD word bank; a random sample is included in the tutor prompt builder each turn
-- **TTS toggle**: uses `expo-speech` (on-device synthesis when the engine supports it)
-- Stub assistant reply until ExecuTorch is integrated
+## Day-to-day after the first install
+
+```bash
+npx expo start --dev-client
+```
+
+Open the installed **Spanish Tutor** app on the phone (not Expo Go). It connects to Metro.
+
+Rebuild with `npx expo run:android` again only when native dependencies change.
+
+## What’s included
+
+- **Chat**: on-device LLM replies; history purged by character budget
+- **Words**: editable word bank; random sample injected into the tutor prompt
+- **TTS toggle**: `expo-speech` (synthesis; STT comes later)

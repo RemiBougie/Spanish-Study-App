@@ -1,14 +1,18 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { DIFFICULTY_INSTRUCTIONS } from '../constants/difficulty';
 import { TUTOR_SYSTEM_PROMPT } from '../constants/tutorPrompt';
 import { listMessages } from '../db/messages';
+import { getDifficulty } from '../db/settings';
 import { sampleVocabForPrompt } from '../db/vocab';
 import type { Message, VocabEntry } from '../db/types';
+import type { Difficulty } from '../constants/difficulty';
 
 export type BuiltPrompt = {
   system: string;
   history: Message[];
   vocabUsed: VocabEntry[];
+  difficulty: Difficulty;
 };
 
 function formatVocabBlock(entries: VocabEntry[]): string {
@@ -25,18 +29,20 @@ function formatVocabBlock(entries: VocabEntry[]): string {
 }
 
 /**
- * Builds the tutor prompt from system instructions + vocab sample + trimmed history.
+ * Builds the tutor prompt from system instructions + difficulty + vocab sample + trimmed history.
  * History is already purged in the DB; this just reads what remains.
  */
 export async function buildTutorPrompt(db: SQLiteDatabase): Promise<BuiltPrompt> {
-  const [history, vocabUsed] = await Promise.all([
+  const [history, vocabUsed, difficulty] = await Promise.all([
     listMessages(db),
     sampleVocabForPrompt(db),
+    getDifficulty(db),
   ]);
 
   return {
-    system: `${TUTOR_SYSTEM_PROMPT}${formatVocabBlock(vocabUsed)}`,
+    system: `${TUTOR_SYSTEM_PROMPT}\n\n${DIFFICULTY_INSTRUCTIONS[difficulty]}${formatVocabBlock(vocabUsed)}`,
     history,
     vocabUsed,
+    difficulty,
   };
 }

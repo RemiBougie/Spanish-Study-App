@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -10,24 +11,36 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import * as Speech from 'expo-speech';
 
 import { HISTORY_CHAR_BUDGET } from '../constants/contextBudget';
+import {
+  DIFFICULTY_OPTIONS,
+  type Difficulty,
+} from '../constants/difficulty';
 import { insertMessage, listMessages } from '../db/messages';
+import { getDifficulty, setDifficulty } from '../db/settings';
 import type { Message } from '../db/types';
+import { useTutorLlm, type LlmMessage } from '../llm/TutorLlmContext';
 import { buildTutorPrompt } from '../services/promptBuilder';
-import { generateTutorReplyStub } from '../services/tutorStub';
 import { colors } from '../theme/colors';
 
 export function ChatScreen() {
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
+  const tabBarHeight = useBottomTabBarHeight();
+  const llm = useTutorLlm();
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('History capped at ~' + HISTORY_CHAR_BUDGET + ' characters');
+  const [keyboardLift, setKeyboardLift] = useState(0);
+  const [difficulty, setDifficultyState] = useState<Difficulty>('medium');
+  const [status, setStatus] = useState(
+    `History capped at ~${HISTORY_CHAR_BUDGET} characters`,
+  );
   const [speakReplies, setSpeakReplies] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -38,12 +51,70 @@ export function ChatScreen() {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    void (async () => {
+      setDifficultyState(await getDifficulty(db));
+    })();
+  }, [db]);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const onShow = Keyboard.addListener(showEvent, (event) => {
+      // Lift the composer above the keyboard; tab bar already occupies part of that space.
+      setKeyboardLift(Math.max(0, event.endCoordinates.height - tabBarHeight));
+    });
+    const onHide = Keyboard.addListener(hideEvent, () => {
+      setKeyboardLift(0);
+    });
+
+    return () => {
+      onShow.remove();
+      onHide.remove();
+    };
+  }, [tabBarHeight]);
+
+  useEffect(() => {
+    if (llm.error) {
+      setStatus(llm.error.message);
+      return;
+    }
+    if (!llm.isReady) {
+      const pct = Math.round((llm.downloadProgress || 0) * 100);
+      setStatus(
+        pct > 0 && pct < 100
+          ? `Downloading on-device model… ${pct}%`
+          : 'Preparing on-device model…',
+      );
+      return;
+    }
+    setStatus('On-device Llama 3.2 1B ready');
+  }, [llm.downloadProgress, llm.error, llm.isReady]);
+
+  const modelBusy = busy || llm.isGenerating || !llm.isReady;
+
+  const listFooter = useMemo(() => {
+    if (!llm.isGenerating || !llm.response) return null;
+    return (
+      <View style={[styles.bubble, styles.assistantBubble]}>
+        <Text style={[styles.bubbleText, styles.assistantBubbleText]}>{llm.response}</Text>
+      </View>
+    );
+  }, [llm.isGenerating, llm.response]);
+
+  const onChangeDifficulty = async (next: Difficulty) => {
+    setDifficultyState(next);
+    await setDifficulty(db, next);
+  };
+
   const onSend = async () => {
     const text = draft.trim();
-    if (!text || busy) return;
+    if (!text || modelBusy || !llm.isReady) return;
 
     setBusy(true);
     setDraft('');
+    Keyboard.dismiss();
     try {
       await insertMessage(db, 'user', text);
       await refresh();
@@ -53,12 +124,22 @@ export function ChatScreen() {
         prompt.vocabUsed.length > 0
           ? `Vocab in play: ${prompt.vocabUsed.map((v) => v.spanish).join(', ')}`
           : 'Word bank empty — add words to practice them in chat.';
-      setStatus(vocabNote);
+      setStatus(`${vocabNote} · ${prompt.difficulty}`);
 
-      const reply = await generateTutorReplyStub({
-        userMessage: text,
-        systemPrompt: prompt.system,
-      });
+      const llmMessages: LlmMessage[] = [
+        { role: 'system', content: prompt.system },
+        ...prompt.history
+          .filter((message) => message.role === 'user' || message.role === 'assistant')
+          .map((message) => ({
+            role: message.role as 'user' | 'assistant',
+            content: message.content,
+          })),
+      ];
+
+      const reply = (await llm.generate(llmMessages)).trim();
+      if (!reply) {
+        throw new Error('Model returned an empty reply');
+      }
 
       await insertMessage(db, 'assistant', reply);
       await refresh();
@@ -79,31 +160,61 @@ export function ChatScreen() {
     <KeyboardAvoidingView
       style={styles.root}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={88}
+      keyboardVerticalOffset={tabBarHeight}
     >
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
         <Text style={styles.title}>Conversación</Text>
         <Text style={styles.subtitle}>{status}</Text>
-        <Pressable
-          onPress={() => setSpeakReplies((value) => !value)}
-          style={[styles.chip, speakReplies && styles.chipActive]}
-        >
-          <Text style={[styles.chipText, speakReplies && styles.chipTextActive]}>
-            {speakReplies ? 'TTS on' : 'TTS off'}
-          </Text>
-        </Pressable>
+        {!llm.isReady && !llm.error ? (
+          <View style={styles.progressTrack}>
+            <View
+              style={[
+                styles.progressFill,
+                { width: `${Math.max(4, Math.round((llm.downloadProgress || 0) * 100))}%` },
+              ]}
+            />
+          </View>
+        ) : null}
+        <View style={styles.chipRow}>
+          {DIFFICULTY_OPTIONS.map((option) => {
+            const active = difficulty === option.value;
+            return (
+              <Pressable
+                key={option.value}
+                onPress={() => void onChangeDifficulty(option.value)}
+                style={[styles.chip, active && styles.chipActive]}
+              >
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+          <Pressable
+            onPress={() => setSpeakReplies((value) => !value)}
+            style={[styles.chip, speakReplies && styles.chipActive]}
+          >
+            <Text style={[styles.chipText, speakReplies && styles.chipTextActive]}>
+              {speakReplies ? 'TTS on' : 'TTS off'}
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
       <FlatList
         data={messages}
         keyExtractor={(item) => String(item.id)}
         contentContainerStyle={styles.list}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
         ListEmptyComponent={
           <Text style={styles.empty}>
-            Write in English or Spanish. Your local tutor will reply here. History auto-trims by
-            character volume so the on-device model stays small.
+            Write in English or Spanish. On first launch the ~1B model downloads to this phone
+            (~hundreds of MB). After that, chat stays on-device. History auto-trims by character
+            volume.
           </Text>
         }
+        ListFooterComponent={listFooter}
         renderItem={({ item }) => (
           <View
             style={[
@@ -123,22 +234,29 @@ export function ChatScreen() {
         )}
       />
 
-      <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+      <View
+        style={[
+          styles.composer,
+          {
+            paddingBottom: Math.max(insets.bottom, 12) + keyboardLift,
+          },
+        ]}
+      >
         <TextInput
           style={styles.input}
           value={draft}
           onChangeText={setDraft}
-          placeholder="Say something…"
+          placeholder={llm.isReady ? 'Say something…' : 'Waiting for model…'}
           placeholderTextColor={colors.muted}
-          editable={!busy}
+          editable={!modelBusy}
           multiline
         />
         <Pressable
-          style={[styles.send, (!draft.trim() || busy) && styles.sendDisabled]}
+          style={[styles.send, (!draft.trim() || modelBusy) && styles.sendDisabled]}
           onPress={() => void onSend()}
-          disabled={!draft.trim() || busy}
+          disabled={!draft.trim() || modelBusy}
         >
-          {busy ? (
+          {busy || llm.isGenerating ? (
             <ActivityIndicator color="#fff" />
           ) : (
             <Text style={styles.sendText}>Send</Text>
@@ -172,9 +290,24 @@ const styles = StyleSheet.create({
     color: colors.muted,
     lineHeight: 18,
   },
-  chip: {
-    alignSelf: 'flex-start',
+  progressTrack: {
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: colors.border,
+    overflow: 'hidden',
     marginTop: 4,
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: colors.accent,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 4,
+  },
+  chip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
