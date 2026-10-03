@@ -4,10 +4,12 @@ import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SQLiteProvider } from 'expo-sqlite';
+import { Ionicons } from '@expo/vector-icons';
 
 import { migrateDatabase } from './src/db/migrate';
 import { TutorLlmProvider } from './src/llm/TutorLlmContext';
 import { ChatScreen } from './src/screens/ChatScreen';
+import { SettingsScreen } from './src/screens/SettingsScreen';
 import { WordBankScreen } from './src/screens/WordBankScreen';
 import { colors } from './src/theme/colors';
 
@@ -55,12 +57,35 @@ export default function App() {
               <Tab.Screen
                 name="Chat"
                 component={ChatScreen}
-                options={{ title: 'Chat', tabBarLabel: 'Chat' }}
+                options={{
+                  title: 'Chat',
+                  tabBarLabel: 'Chat',
+                  tabBarIcon: ({ color, size }) => (
+                    <Ionicons name="chatbubbles-outline" size={size} color={color} />
+                  ),
+                }}
               />
               <Tab.Screen
                 name="WordBank"
                 component={WordBankScreen}
-                options={{ title: 'Word bank', tabBarLabel: 'Words' }}
+                options={{
+                  title: 'Word bank',
+                  tabBarLabel: 'Words',
+                  tabBarIcon: ({ color, size }) => (
+                    <Ionicons name="book-outline" size={size} color={color} />
+                  ),
+                }}
+              />
+              <Tab.Screen
+                name="Settings"
+                component={SettingsScreen}
+                options={{
+                  title: 'Settings',
+                  tabBarLabel: 'Settings',
+                  tabBarIcon: ({ color, size }) => (
+                    <Ionicons name="settings-outline" size={size} color={color} />
+                  ),
+                }}
               />
             </Tab.Navigator>
           </NavigationContainer>

@@ -1,15 +1,26 @@
 import {
   createContext,
+  useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useState,
   type ReactNode,
 } from 'react';
+import { useSQLiteContext } from 'expo-sqlite';
 import {
-  LLAMA3_2_1B_SPINQUANT,
   useLLM,
   type Message as LlmMessage,
   type LLMType,
 } from 'react-native-executorch';
+
+import {
+  DEFAULT_TUTOR_MODEL_ID,
+  getTutorModel,
+  type TutorModelId,
+  type TutorModelOption,
+} from '../constants/models';
+import { getModelId, setModelId } from '../db/settings';
 
 type TutorLlmContextValue = Pick<
   LLMType,
@@ -19,12 +30,45 @@ type TutorLlmContextValue = Pick<
   | 'error'
   | 'response'
   | 'generate'
->;
+> & {
+  activeModel: TutorModelOption;
+  selectModel: (modelId: TutorModelId) => Promise<void>;
+};
 
 const TutorLlmContext = createContext<TutorLlmContextValue | null>(null);
 
 export function TutorLlmProvider({ children }: { children: ReactNode }) {
-  const llm = useLLM({ model: LLAMA3_2_1B_SPINQUANT });
+  const db = useSQLiteContext();
+  // Null until the stored choice is read, so we never load the default model
+  // just to unload it a moment later.
+  const [modelId, setActiveModelId] = useState<TutorModelId | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const stored = await getModelId(db);
+      if (!cancelled) {
+        setActiveModelId(stored);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [db]);
+
+  const activeModel = getTutorModel(modelId ?? DEFAULT_TUTOR_MODEL_ID);
+  const llm = useLLM({
+    model: activeModel.model,
+    preventLoad: modelId === null,
+  });
+
+  const selectModel = useCallback(
+    async (next: TutorModelId) => {
+      await setModelId(db, next);
+      setActiveModelId(next);
+    },
+    [db],
+  );
 
   const value = useMemo<TutorLlmContextValue>(
     () => ({
@@ -34,14 +78,18 @@ export function TutorLlmProvider({ children }: { children: ReactNode }) {
       error: llm.error,
       response: llm.response,
       generate: llm.generate,
+      activeModel,
+      selectModel,
     }),
     [
+      activeModel,
       llm.downloadProgress,
       llm.error,
       llm.generate,
       llm.isGenerating,
       llm.isReady,
       llm.response,
+      selectModel,
     ],
   );
 

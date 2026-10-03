@@ -22,10 +22,13 @@ function formatVocabBlock(entries: VocabEntry[]): string {
 
   const lines = entries.map((entry) => {
     const notes = entry.notes ? ` (${entry.notes})` : '';
-    return `- ${entry.spanish}: ${entry.meaning}${notes}`;
+    return `- ${entry.spanish} = ${entry.meaning}${notes}`;
   });
 
-  return `\n\nWord bank to weave in when appropriate:\n${lines.join('\n')}`;
+  return `
+
+REQUIRED WORD BANK FOR THIS REPLY (use at least 1–2 items below in natural Spanish sentences):
+${lines.join('\n')}`;
 }
 
 /**

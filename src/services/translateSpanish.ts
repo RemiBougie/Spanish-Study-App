@@ -1,5 +1,7 @@
 import type { Message as LlmMessage } from 'react-native-executorch';
 
+import { sanitizeModelReply } from './sanitizeReply';
+
 const TRANSLATE_SYSTEM_PROMPT = `You translate Spanish words and short phrases into English for a learner's vocabulary notebook.
 Reply with ONLY a concise English meaning or translation.
 No quotes, labels, bullet points, or extra commentary.
@@ -17,14 +19,12 @@ export async function translateSpanishWithLlm(
     throw new Error('Enter a Spanish word or phrase first');
   }
 
-  const reply = (
+  const reply = sanitizeModelReply(
     await generate([
       { role: 'system', content: TRANSLATE_SYSTEM_PROMPT },
       { role: 'user', content: input },
-    ])
-  )
-    .trim()
-    .replace(/^["'`]+|["'`]+$/g, '');
+    ]),
+  ).replace(/^["'`]+|["'`]+$/g, '');
 
   if (!reply) {
     throw new Error('Translation came back empty');

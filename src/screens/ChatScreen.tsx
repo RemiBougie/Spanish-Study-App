@@ -26,6 +26,7 @@ import { getDifficulty, setDifficulty } from '../db/settings';
 import type { Message } from '../db/types';
 import { useTutorLlm, type LlmMessage } from '../llm/TutorLlmContext';
 import { buildTutorPrompt } from '../services/promptBuilder';
+import { sanitizeModelReply } from '../services/sanitizeReply';
 import { colors } from '../theme/colors';
 
 export function ChatScreen() {
@@ -84,13 +85,13 @@ export function ChatScreen() {
       const pct = Math.round((llm.downloadProgress || 0) * 100);
       setStatus(
         pct > 0 && pct < 100
-          ? `Downloading on-device model… ${pct}%`
-          : 'Preparing on-device model…',
+          ? `Downloading ${llm.activeModel.label}… ${pct}%`
+          : `Preparing ${llm.activeModel.label}…`,
       );
       return;
     }
-    setStatus('On-device Llama 3.2 1B ready');
-  }, [llm.downloadProgress, llm.error, llm.isReady]);
+    setStatus(`${llm.activeModel.label} ready on-device`);
+  }, [llm.activeModel.label, llm.downloadProgress, llm.error, llm.isReady]);
 
   const modelBusy = busy || llm.isGenerating || !llm.isReady;
 
@@ -126,17 +127,28 @@ export function ChatScreen() {
           : 'Word bank empty — add words to practice them in chat.';
       setStatus(`${vocabNote} · ${prompt.difficulty}`);
 
+      const vocabHint =
+        prompt.vocabUsed.length > 0
+          ? `\n\n[Tutor note — required: naturally use at least one of: ${prompt.vocabUsed
+              .map((entry) => entry.spanish)
+              .join(', ')}]`
+          : '';
+
       const llmMessages: LlmMessage[] = [
         { role: 'system', content: prompt.system },
         ...prompt.history
           .filter((message) => message.role === 'user' || message.role === 'assistant')
-          .map((message) => ({
-            role: message.role as 'user' | 'assistant',
-            content: message.content,
-          })),
+          .map((message, index, all) => {
+            const isLatestUser =
+              message.role === 'user' && index === all.length - 1;
+            return {
+              role: message.role as 'user' | 'assistant',
+              content: isLatestUser ? `${message.content}${vocabHint}` : message.content,
+            };
+          }),
       ];
 
-      const reply = (await llm.generate(llmMessages)).trim();
+      const reply = sanitizeModelReply(await llm.generate(llmMessages));
       if (!reply) {
         throw new Error('Model returned an empty reply');
       }

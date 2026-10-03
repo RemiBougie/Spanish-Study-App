@@ -10,7 +10,9 @@ Personal Expo Android app for Samsung Galaxy S21 FE. Sideload only; no Play Stor
 ## Stack
 - Expo (React Native) + TypeScript + **development builds only** (Expo Go cannot load ExecuTorch)
 - Local LLM via `react-native-executorch` + `react-native-executorch-expo-resource-fetcher`
-- Default model: `LLAMA3_2_1B_SPINQUANT`
+- Three selectable models in `src/constants/models.ts`; exactly one is loaded at a time (switching unloads the previous one). Default `LLAMA3_2_1B_SPINQUANT`; alternates `QWEN2_5_1_5B_QUANTIZED`, `QWEN3_1_7B_QUANTIZED`
+- Choice persists in the `settings` table (`model` key) and drives the `useLLM` `model` prop from `TutorLlmContext`
+- Qwen3 can emit `<think>` blocks — always run model output through `sanitizeModelReply`
 - Install on device with `npx expo run:android` (USB); day-to-day: `npx expo start --dev-client`
 - Persistence: `expo-sqlite` (`messages`, `vocab`)
 - Speech: Android STT/TTS with while-in-use mic only; no background listening

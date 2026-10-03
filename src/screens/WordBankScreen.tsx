@@ -198,7 +198,7 @@ export function WordBankScreen() {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <View style={styles.modalBackdrop}>
-            <Pressable style={StyleSheet.absoluteFillObject} onPress={closeEditor} />
+            <Pressable style={StyleSheet.absoluteFill} onPress={closeEditor} />
             <View
               style={[
                 styles.modalSheet,

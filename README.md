@@ -1,6 +1,6 @@
 # Spanish Tutor
 
-Personal Spanish conversation tutor for Android (Samsung Galaxy S21 FE). Expo + on-device SQLite + local Llama 3.2 1B (SpinQuant) via ExecuTorch.
+Personal Spanish conversation tutor for Android (Samsung Galaxy S21 FE). Expo + on-device SQLite + a switchable local LLM (Llama 3.2 1B SpinQuant, Qwen2.5 1.5B, or Qwen3 1.7B) via ExecuTorch.
 
 ## Important: Expo Go will not work anymore
 
@@ -35,7 +35,9 @@ What this does:
 3. Installs it on the connected S21 FE
 4. Starts Metro so JS still hot-reloads
 
-On **first open**, the app downloads **Llama 3.2 1B SpinQuant** (~hundreds of MB) to phone storage. Stay on Wi‑Fi. Later launches use the cached model offline.
+On **first open**, the app downloads **Llama 3.2 1B SpinQuant** (~1.1 GB) to phone storage. Stay on Wi‑Fi. Later launches use the cached model offline.
+
+The **Settings** tab switches between three models — Llama 3.2 1B SpinQuant, Qwen2.5 1.5B quantized, and Qwen3 1.7B quantized. Only the selected one is loaded in RAM; the others stay on disk once downloaded, so switching back is instant.
 
 ## Day-to-day after the first install
 
