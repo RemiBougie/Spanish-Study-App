@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { HISTORY_CHAR_BUDGET } from '../constants/contextBudget';
+import { HISTORY_STORE_CHAR_BUDGET } from '../constants/contextBudget';
 import type { Message, MessageRole } from './types';
 
 export async function listMessages(db: SQLiteDatabase): Promise<Message[]> {
@@ -38,12 +38,12 @@ export async function insertMessage(
 }
 
 /**
- * Drop oldest messages until remaining history fits HISTORY_CHAR_BUDGET.
+ * Drop oldest messages until remaining history fits HISTORY_STORE_CHAR_BUDGET.
  * Keeps the local LLM context (and peak RAM) small.
  */
 export async function purgeMessagesOverBudget(
   db: SQLiteDatabase,
-  budget: number = HISTORY_CHAR_BUDGET,
+  budget: number = HISTORY_STORE_CHAR_BUDGET,
 ): Promise<number> {
   const row = await db.getFirstAsync<{ total: number }>(
     'SELECT COALESCE(SUM(char_len), 0) AS total FROM messages',

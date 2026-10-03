@@ -39,6 +39,10 @@ On **first open**, the app downloads **Llama 3.2 1B SpinQuant** (~1.1 GB) to pho
 
 The **Settings** tab switches between three models — Llama 3.2 1B SpinQuant, Qwen2.5 1.5B quantized, and Qwen3 1.7B quantized. Only the selected one is loaded in RAM; the others stay on disk once downloaded, so switching back is instant.
 
+## Optional: Claude Haiku
+
+In **Settings**, paste an Anthropic API key (from console.anthropic.com) and choose **Claude Haiku 4.5** as the provider. The key is stored in secure storage on the phone. Requires internet; messages are sent to Anthropic. After adding `expo-secure-store` you must rebuild once with `npx expo run:android`.
+
 ## Day-to-day after the first install
 
 ```bash

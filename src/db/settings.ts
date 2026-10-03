@@ -1,5 +1,9 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import {
+  DEFAULT_TUTOR_PROVIDER,
+  type TutorProvider,
+} from '../constants/cloud';
 import type { Difficulty } from '../constants/difficulty';
 import {
   DEFAULT_TUTOR_MODEL_ID,
@@ -9,6 +13,7 @@ import {
 
 const DIFFICULTY_KEY = 'difficulty';
 const MODEL_KEY = 'model';
+const PROVIDER_KEY = 'provider';
 const DEFAULT_DIFFICULTY: Difficulty = 'medium';
 
 async function readSetting(
@@ -65,4 +70,16 @@ export async function setModelId(
   modelId: TutorModelId,
 ): Promise<void> {
   await writeSetting(db, MODEL_KEY, modelId);
+}
+
+export async function getProvider(db: SQLiteDatabase): Promise<TutorProvider> {
+  const value = await readSetting(db, PROVIDER_KEY);
+  return value === 'local' || value === 'cloud' ? value : DEFAULT_TUTOR_PROVIDER;
+}
+
+export async function setProvider(
+  db: SQLiteDatabase,
+  provider: TutorProvider,
+): Promise<void> {
+  await writeSetting(db, PROVIDER_KEY, provider);
 }

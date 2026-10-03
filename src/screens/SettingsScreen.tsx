@@ -6,20 +6,26 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSQLiteContext } from 'expo-sqlite';
 import { Ionicons } from '@expo/vector-icons';
 
-import { HISTORY_CHAR_BUDGET } from '../constants/contextBudget';
+import { CLOUD_MODEL_LABEL, type TutorProvider } from '../constants/cloud';
+import { CLOUD_HISTORY_CHAR_BUDGET, HISTORY_CHAR_BUDGET } from '../constants/contextBudget';
 import { TUTOR_MODELS, type TutorModelId } from '../constants/models';
+import { clearMessages } from '../db/messages';
 import { useTutorLlm } from '../llm/TutorLlmContext';
 import { colors } from '../theme/colors';
 
 export function SettingsScreen() {
+  const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
   const llm = useTutorLlm();
   const [switching, setSwitching] = useState(false);
+  const [keyDraft, setKeyDraft] = useState('');
 
   const downloadPct = Math.round((llm.downloadProgress || 0) * 100);
   const busy = switching || llm.isGenerating;
@@ -31,6 +37,24 @@ export function SettingsScreen() {
     } finally {
       setSwitching(false);
     }
+  };
+
+  const onSelectProvider = (provider: TutorProvider) => {
+    if (provider === llm.provider || busy) return;
+    void llm.selectProvider(provider);
+  };
+
+  const onSaveKey = async () => {
+    if (!keyDraft.trim()) return;
+    await llm.setApiKey(keyDraft);
+    setKeyDraft('');
+  };
+
+  const onRemoveKey = () => {
+    Alert.alert('Remove API key?', 'Claude Haiku will stop working until you add a key again.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => void llm.removeApiKey() },
+    ]);
   };
 
   const onSelect = (modelId: TutorModelId, label: string) => {
@@ -46,6 +70,23 @@ export function SettingsScreen() {
     );
   };
 
+  const onClearHistory = () => {
+    Alert.alert(
+      'Clear chat history?',
+      'All saved conversation messages will be deleted. Your word bank and settings are kept.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear',
+          style: 'destructive',
+          onPress: () => {
+            void clearMessages(db);
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <ScrollView
       style={styles.root}
@@ -56,7 +97,63 @@ export function SettingsScreen() {
     >
       <Text style={styles.title}>Settings</Text>
 
-      <Text style={styles.sectionTitle}>Tutor model</Text>
+      <Text style={styles.sectionTitle}>Tutor provider</Text>
+      <Pressable
+        onPress={() => onSelectProvider('local')}
+        disabled={busy}
+        style={[styles.card, llm.provider === 'local' && styles.cardActive, busy && styles.cardDisabled]}
+      >
+        <Text style={[styles.cardTitle, llm.provider === 'local' && styles.cardTitleActive]}>
+          On-device model
+        </Text>
+        <Text style={styles.cardMeta}>Private and offline. Weaker Spanish.</Text>
+      </Pressable>
+      <Pressable
+        onPress={() => onSelectProvider('cloud')}
+        disabled={busy}
+        style={[styles.card, llm.provider === 'cloud' && styles.cardActive, busy && styles.cardDisabled]}
+      >
+        <Text style={[styles.cardTitle, llm.provider === 'cloud' && styles.cardTitleActive]}>
+          {CLOUD_MODEL_LABEL}
+        </Text>
+        <Text style={styles.cardMeta}>
+          Much better Spanish. Needs internet; your messages and word-bank words are sent to
+          Anthropic.
+        </Text>
+      </Pressable>
+
+      <Text style={styles.sectionTitle}>Anthropic API key</Text>
+      <Text style={styles.sectionNote}>
+        {llm.hasApiKey
+          ? 'A key is saved in this phone’s secure storage.'
+          : 'Paste a key from console.anthropic.com. It is stored in secure storage on this phone only.'}
+      </Text>
+      <TextInput
+        style={styles.input}
+        value={keyDraft}
+        onChangeText={setKeyDraft}
+        placeholder={llm.hasApiKey ? 'Replace saved key' : 'sk-ant-…'}
+        placeholderTextColor={colors.muted}
+        autoCapitalize="none"
+        autoCorrect={false}
+        secureTextEntry
+      />
+      <View style={styles.keyActions}>
+        <Pressable
+          onPress={() => void onSaveKey()}
+          disabled={!keyDraft.trim()}
+          style={[styles.saveButton, !keyDraft.trim() && styles.cardDisabled]}
+        >
+          <Text style={styles.saveButtonText}>Save key</Text>
+        </Pressable>
+        {llm.hasApiKey ? (
+          <Pressable onPress={onRemoveKey} style={styles.dangerButton}>
+            <Text style={styles.dangerButtonText}>Remove key</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      <Text style={styles.sectionTitle}>On-device model</Text>
       <Text style={styles.sectionNote}>
         Only the selected model is kept in memory. Downloads are cached on this phone, so
         switching back later is instant.
@@ -108,9 +205,17 @@ export function SettingsScreen() {
 
       <Text style={styles.sectionTitle}>Context</Text>
       <Text style={styles.sectionNote}>
-        Conversation history is trimmed to roughly {HISTORY_CHAR_BUDGET} characters before each
-        reply, and a small random sample of your word bank is injected into the prompt.
+        Conversation history is trimmed to roughly{' '}
+        {llm.provider === 'cloud' ? CLOUD_HISTORY_CHAR_BUDGET : HISTORY_CHAR_BUDGET} characters
+        before each reply, and a small random sample of your word bank is injected into the prompt.
       </Text>
+      <Pressable
+        onPress={onClearHistory}
+        disabled={llm.isGenerating}
+        style={[styles.dangerButton, llm.isGenerating && styles.cardDisabled]}
+      >
+        <Text style={styles.dangerButtonText}>Clear chat history</Text>
+      </Pressable>
     </ScrollView>
   );
 }
@@ -182,6 +287,42 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: colors.accent,
+  },
+  dangerButton: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.danger,
+  },
+  dangerButtonText: {
+    color: colors.danger,
+    fontWeight: '700',
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 16,
+    color: colors.ink,
+    backgroundColor: colors.surface,
+  },
+  keyActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  saveButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: colors.accent,
+  },
+  saveButtonText: {
+    color: '#fff',
+    fontWeight: '700',
   },
   footNote: {
     fontSize: 13,

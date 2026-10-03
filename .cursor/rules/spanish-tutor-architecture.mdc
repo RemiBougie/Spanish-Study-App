@@ -24,7 +24,7 @@ Personal Expo Android app for Samsung Galaxy S21 FE. Sideload only; no Play Stor
 - History purge by character volume (`HISTORY_CHAR_BUDGET`) to keep LLM context/RAM small
 
 ## Do not
-- Add cloud chat APIs for the tutor
+- Add cloud chat APIs other than the optional Claude Haiku provider (API key lives in expo-secure-store)
 - Add flashcard/SRS/drill features unless explicitly requested
 - Request background microphone / foreground mic service
 - Bloat context with large histories or full word-bank dumps

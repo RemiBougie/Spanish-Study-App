@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -12,11 +12,11 @@ import {
   View,
 } from 'react-native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import * as Speech from 'expo-speech';
 
-import { HISTORY_CHAR_BUDGET } from '../constants/contextBudget';
 import {
   DIFFICULTY_OPTIONS,
   type Difficulty,
@@ -40,17 +40,21 @@ export function ChatScreen() {
   const [keyboardLift, setKeyboardLift] = useState(0);
   const [difficulty, setDifficultyState] = useState<Difficulty>('medium');
   const [status, setStatus] = useState(
-    `History capped at ~${HISTORY_CHAR_BUDGET} characters`,
+    'Ready',
   );
   const [speakReplies, setSpeakReplies] = useState(false);
+  const stopRequested = useRef(false);
 
   const refresh = useCallback(async () => {
     setMessages(await listMessages(db));
   }, [db]);
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  // Also reloads after history is cleared from Settings.
+  useFocusEffect(
+    useCallback(() => {
+      void refresh();
+    }, [refresh]),
+  );
 
   useEffect(() => {
     void (async () => {
@@ -81,25 +85,34 @@ export function ChatScreen() {
       setStatus(llm.error.message);
       return;
     }
+    if (llm.provider === 'cloud') {
+      setStatus(
+        llm.isReady
+          ? `${llm.activeLabel} ready`
+          : 'Add your Anthropic API key in Settings to chat with Claude',
+      );
+      return;
+    }
     if (!llm.isReady) {
       const pct = Math.round((llm.downloadProgress || 0) * 100);
       setStatus(
         pct > 0 && pct < 100
-          ? `Downloading ${llm.activeModel.label}… ${pct}%`
-          : `Preparing ${llm.activeModel.label}…`,
+          ? `Downloading ${llm.activeLabel}… ${pct}%`
+          : `Preparing ${llm.activeLabel}…`,
       );
       return;
     }
-    setStatus(`${llm.activeModel.label} ready on-device`);
-  }, [llm.activeModel.label, llm.downloadProgress, llm.error, llm.isReady]);
+    setStatus(`${llm.activeLabel} ready on-device`);
+  }, [llm.activeLabel, llm.downloadProgress, llm.error, llm.isReady, llm.provider]);
 
   const modelBusy = busy || llm.isGenerating || !llm.isReady;
 
   const listFooter = useMemo(() => {
-    if (!llm.isGenerating || !llm.response) return null;
+    const streaming = sanitizeModelReply(llm.response);
+    if (!llm.isGenerating || !streaming) return null;
     return (
       <View style={[styles.bubble, styles.assistantBubble]}>
-        <Text style={[styles.bubbleText, styles.assistantBubbleText]}>{llm.response}</Text>
+        <Text style={[styles.bubbleText, styles.assistantBubbleText]}>{streaming}</Text>
       </View>
     );
   }, [llm.isGenerating, llm.response]);
@@ -109,10 +122,16 @@ export function ChatScreen() {
     await setDifficulty(db, next);
   };
 
+  const onStop = () => {
+    stopRequested.current = true;
+    llm.interrupt();
+  };
+
   const onSend = async () => {
     const text = draft.trim();
     if (!text || modelBusy || !llm.isReady) return;
 
+    stopRequested.current = false;
     setBusy(true);
     setDraft('');
     Keyboard.dismiss();
@@ -120,39 +139,31 @@ export function ChatScreen() {
       await insertMessage(db, 'user', text);
       await refresh();
 
-      const prompt = await buildTutorPrompt(db);
+      const prompt = await buildTutorPrompt(db, llm.historyBudget);
       const vocabNote =
         prompt.vocabUsed.length > 0
           ? `Vocab in play: ${prompt.vocabUsed.map((v) => v.spanish).join(', ')}`
           : 'Word bank empty — add words to practice them in chat.';
       setStatus(`${vocabNote} · ${prompt.difficulty}`);
 
-      const vocabHint =
-        prompt.vocabUsed.length > 0
-          ? `\n\n[Tutor note — required: naturally use at least one of: ${prompt.vocabUsed
-              .map((entry) => entry.spanish)
-              .join(', ')}]`
-          : '';
-
       const llmMessages: LlmMessage[] = [
         { role: 'system', content: prompt.system },
         ...prompt.history
           .filter((message) => message.role === 'user' || message.role === 'assistant')
-          .map((message, index, all) => {
-            const isLatestUser =
-              message.role === 'user' && index === all.length - 1;
-            return {
-              role: message.role as 'user' | 'assistant',
-              content: isLatestUser ? `${message.content}${vocabHint}` : message.content,
-            };
-          }),
+          .map((message) => ({
+            role: message.role as 'user' | 'assistant',
+            content: message.content,
+          })),
       ];
 
       const reply = sanitizeModelReply(await llm.generate(llmMessages));
       if (!reply) {
+        if (stopRequested.current) {
+          setStatus('Stopped');
+          return;
+        }
         throw new Error('Model returned an empty reply');
       }
-
       await insertMessage(db, 'assistant', reply);
       await refresh();
 
@@ -177,7 +188,7 @@ export function ChatScreen() {
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
         <Text style={styles.title}>Conversación</Text>
         <Text style={styles.subtitle}>{status}</Text>
-        {!llm.isReady && !llm.error ? (
+        {llm.provider === 'local' && !llm.isReady && !llm.error ? (
           <View style={styles.progressTrack}>
             <View
               style={[
@@ -221,9 +232,8 @@ export function ChatScreen() {
         keyboardDismissMode="interactive"
         ListEmptyComponent={
           <Text style={styles.empty}>
-            Write in English or Spanish. On first launch the ~1B model downloads to this phone
-            (~hundreds of MB). After that, chat stays on-device. History auto-trims by character
-            volume.
+            Write in English or Spanish. Choose the on-device model or Claude Haiku in Settings.
+            History auto-trims by character volume.
           </Text>
         }
         ListFooterComponent={listFooter}
@@ -258,22 +268,30 @@ export function ChatScreen() {
           style={styles.input}
           value={draft}
           onChangeText={setDraft}
-          placeholder={llm.isReady ? 'Say something…' : 'Waiting for model…'}
+          placeholder={
+            llm.isReady
+              ? 'Say something…'
+              : llm.provider === 'cloud'
+                ? 'Add an API key in Settings…'
+                : 'Waiting for model…'
+          }
           placeholderTextColor={colors.muted}
           editable={!modelBusy}
           multiline
         />
-        <Pressable
-          style={[styles.send, (!draft.trim() || modelBusy) && styles.sendDisabled]}
-          onPress={() => void onSend()}
-          disabled={!draft.trim() || modelBusy}
-        >
-          {busy || llm.isGenerating ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <Text style={styles.sendText}>Send</Text>
-          )}
-        </Pressable>
+        {llm.isGenerating ? (
+          <Pressable style={[styles.send, styles.stop]} onPress={onStop}>
+            <Text style={styles.sendText}>Stop</Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            style={[styles.send, (!draft.trim() || modelBusy) && styles.sendDisabled]}
+            onPress={() => void onSend()}
+            disabled={!draft.trim() || modelBusy}
+          >
+            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.sendText}>Send</Text>}
+          </Pressable>
+        )}
       </View>
     </KeyboardAvoidingView>
   );
@@ -406,6 +424,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.accent,
     paddingHorizontal: 14,
+  },
+  stop: {
+    backgroundColor: colors.danger,
   },
   sendDisabled: {
     opacity: 0.45,
